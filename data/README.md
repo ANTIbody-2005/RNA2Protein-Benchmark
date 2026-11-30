@@ -26,7 +26,7 @@ counts in `layers['counts']`, raw ADT in `obsm['protein_counts']`, antibody→ge
 ## 2. Get the prepared inputs
 
 **Download (recommended).** The prepared inputs are on Zenodo:
-[ZENODO_DOI](https://doi.org/ZENODO_DOI). Download the four `r2p_<dataset>.tar.gz` archives and
+[10.5281/zenodo.24683409](https://doi.org/10.5281/zenodo.24683409) (CC BY 4.0, 3.2 GB). Download the four `r2p_<dataset>.tar.gz` archives and
 `cognate_map.csv`, check them against `MD5SUMS.txt`, and extract everything into one directory:
 
 ```bash

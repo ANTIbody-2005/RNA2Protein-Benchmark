@@ -1,5 +1,7 @@
 # RNA2Protein-Benchmark
 
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24683409.svg)](https://doi.org/10.5281/zenodo.24683409)
+
 A benchmark for predicting single-cell **surface-protein abundance (CITE-seq ADT) from RNA**. It
 asks two different generalisation questions:
 
@@ -33,7 +35,7 @@ third_party/        fetch scripts for upstream code that is imported from source
 # 1. environments (see env/README.md)
 bash env/verify_envs.sh
 
-# 2. data: download the prepared inputs (Zenodo, ~11 GB extracted) and extract them into
+# 2. data: download the prepared inputs (Zenodo, doi:10.5281/zenodo.24683409; ~11 GB extracted) into
 #    one folder (see data/README.md), or rebuild them with data/prepare_data.py
 export R2P_DATA_DIR=/path/to/r2p_data
 conda activate implement
