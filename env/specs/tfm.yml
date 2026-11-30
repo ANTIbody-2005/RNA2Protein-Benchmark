@@ -1,0 +1,5 @@
+name: tfm
+channels:
+  - defaults
+dependencies:
+  - python=3.11

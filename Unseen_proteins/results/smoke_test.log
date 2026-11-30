@@ -1,0 +1,9 @@
+# smoke_test.py output, 2026-11-29, run from this repository on data rebuilt by data/prepare_data.py.
+# PBMC subsample, one random 80/20 split over proteins. NOT benchmark results - a plumbing check.
+
+$ conda activate implement && python Unseen_proteins/smoke_test.py
+  4000 cells, 205 proteins: 164 seen / 41 held out (80/20 over proteins)
+  PASS  RNA                    median r = +0.145   median RMSE = 0.631   40/41 proteins   [lognorm_rna]  55s
+  PASS  Expression_neighbors   median r = +0.173   median RMSE = 0.585   41/41 proteins   [clr]  1s
+2/2 models ran: RNA, Expression_neighbors
+ALL REQUESTED MODELS RAN

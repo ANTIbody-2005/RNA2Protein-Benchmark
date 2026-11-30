@@ -1,0 +1,7 @@
+name: implement
+channels:
+  - defaults
+dependencies:
+  - pip
+  - python=3.10
+  - ipykernel

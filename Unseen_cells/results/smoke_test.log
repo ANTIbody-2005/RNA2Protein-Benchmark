@@ -1,0 +1,23 @@
+# smoke_test.py output, 2026-11-29, run from this repository on data rebuilt by data/prepare_data.py.
+# PBMC subsample, one random 80/20 split. NOT benchmark results - a plumbing check.
+
+$ conda activate implement && python Unseen_cells/smoke_test.py --models RNA PCA_Ridge PCA_MLP Seurat scLinear totalVI sciPENN cTPnet cheating --n-cells 3000
+  3000 cells, 205 proteins, 2400 train / 600 test (80/20)
+  PASS  RNA          median r = +0.171   median RMSE = 0.675   186/205 proteins   [lognorm_rna]  55s
+  PASS  PCA_Ridge    median r = +0.515   median RMSE = 0.261   205/205 proteins   [clr]  0s
+  PASS  PCA_MLP      median r = +0.307   median RMSE = 0.307   205/205 proteins   [clr]  1s
+  PASS  Seurat       median r = +0.578   median RMSE = 0.251   205/205 proteins   [clr]  8s
+  PASS  scLinear     median r = +0.572   median RMSE = 0.365   176/205 proteins   [clr]  22s
+  PASS  totalVI      median r = +0.250   median RMSE = 1.225   205/205 proteins   [log1p]  14s
+  PASS  sciPENN      median r = +0.518   median RMSE = 0.982   205/205 proteins   [log1p]  4s
+  PASS  cTPnet       median r = +0.527   median RMSE = 0.259   204/205 proteins   [clr]  2s
+  PASS  cheating     median r = +0.525   median RMSE = 0.259   205/205 proteins   [clr]  0s
+9/9 models ran: RNA, PCA_Ridge, PCA_MLP, Seurat, scLinear, totalVI, sciPENN, cTPnet, cheating
+ALL REQUESTED MODELS RAN
+
+$ conda activate tfm && python Unseen_cells/smoke_test.py --models TabICL TabPFN_v3 --n-cells 1500
+  1500 cells, 205 proteins, 1200 train / 300 test (80/20)
+  PASS  TabICL       median r = +0.578   median RMSE = 0.256   205/205 proteins   [clr]  42s
+  PASS  TabPFN_v3    median r = +0.592   median RMSE = 0.253   205/205 proteins   [clr]  57s
+2/2 models ran: TabICL, TabPFN_v3
+ALL REQUESTED MODELS RAN

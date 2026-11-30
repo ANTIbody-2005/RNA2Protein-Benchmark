@@ -1,0 +1,54 @@
+--- a/code/ProTrans.py
++++ b/code/ProTrans.py
+@@ -235,9 +235,17 @@
+     elif args.mode == 'zeroshot':
+         print('Testing model on random training protein:test protein = 6:4')
+         
+-        num_test_protein = int(protein_data_all.shape[1]*0.4)
+-        selected= np.random.choice(np.arange(0, protein_data_all.shape[1]), size = num_test_protein, replace=False)
+-        unselected = np.setdiff1d(np.arange(0, protein_data_all.shape[1]), selected)
++        _fk = int(os.environ.get('PROTRANS_FOLD_K','-1'))
++        if _fk >= 0:                                   # PATCH: use our protein 5-fold instead of random 6:4
++            _fm = pd.read_csv(os.environ['PROTRANS_FOLD_MAP']); _f2 = dict(zip(_fm['protein'], _fm['fold']))
++            _folds = np.array([_f2.get(p, -1) for p in protein_list])
++            selected = np.where(_folds == _fk)[0]
++            unselected = np.where((_folds != _fk) & (_folds >= 0))[0]
++            print('FOLD {}: {} train, {} test proteins'.format(_fk, len(unselected), len(selected)), flush=True)
++        else:
++            num_test_protein = int(protein_data_all.shape[1]*0.4)
++            selected= np.random.choice(np.arange(0, protein_data_all.shape[1]), size = num_test_protein, replace=False)
++            unselected = np.setdiff1d(np.arange(0, protein_data_all.shape[1]), selected)
+ 
+         dataset_test = data.TensorDataset(torch.tensor(mrna_data_all.values, dtype=torch.float32),
+                                         torch.tensor(protein_data_all.iloc[:,selected].values, dtype=torch.float32),
+@@ -335,7 +343,7 @@
+     model.train()
+     best_loss = np.inf
+     not_improved_count = 0
+-    for epoch in range(args.epochs):
++    for epoch in range(0 if os.path.exists(args.out_dir + '/best_model.pth') else args.epochs):
+         loss_epoch = 0
+         for i, (mrna, protein, cell_encoding, _) in enumerate(data_loader_train):
+             cell_encoding = cell_encoding.unsqueeze(1)
+@@ -372,7 +380,7 @@
+     
+     ############################## Test #################################
+     print('Testing model...')
+-    model = torch.load(args.out_dir + '/best_model.pth')
++    model = torch.load(args.out_dir + '/best_model.pth', weights_only=False)
+     model.eval()
+     test_data_loader = data.DataLoader(dataset_test, batch_size=args.batch_size, shuffle=False)
+     if args.mode == 'zeroshot':
+--- a/code/encode.py
++++ b/code/encode.py
+@@ -51,7 +51,9 @@
+         file_sequence = '../dataset/protein_embedding/uniprot_protein_information_human.csv'
+ 
+         protein_temp = np.array(df_protein.columns)
+-        antigen_temp = [antigen.split('_')[0] for antigen in protein_temp]
++        # strip leading species prefix (e.g. BM ADT names "HU_CD10", "HU_CD105_43A3") so the CD-name is first
++        antigen_temp = [antigen[3:] if antigen.upper().startswith('HU_') else antigen for antigen in protein_temp]
++        antigen_temp = [antigen.split('_')[0] for antigen in antigen_temp]
+         antigen_temp = [antigen.split('-')[0] for antigen in antigen_temp]
+         antigen_temp = [antigen.split('(')[0] for antigen in antigen_temp]
+         antigen_temp = [antigen.split('/')[0] for antigen in antigen_temp]
