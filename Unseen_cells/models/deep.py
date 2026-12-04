@@ -87,68 +87,100 @@ ctpnet.ENV = "implement"
 # --------------------------------------------------------------------------------------
 # totalVI
 # --------------------------------------------------------------------------------------
+TOTALVI_LR = 4e-3
+TOTALVI_PBMC_SUB = 40_000     # PBMC only: training cells subsampled per split group
+
+
+def _totalvi_hvg(ctx, n_hvg):
+    """4000 seurat_v3 HVGs chosen ONCE per dataset on all cells (batch = donor), cached in ctx."""
+    key = ("_totalvi_hvg", n_hvg)
+    if key not in ctx:
+        import anndata as ad
+        import scanpy as sc
+        a = ad.AnnData(X=ctx["counts"].astype(np.float32))
+        a.var_names = ctx["genes"]
+        a.obs["donor"] = np.asarray(ctx["donor"], str)
+        sc.pp.highly_variable_genes(a, n_top_genes=min(n_hvg, a.n_vars), flavor="seurat_v3",
+                                    batch_key="donor")
+        ctx[key] = np.where(a.var["highly_variable"].to_numpy())[0]
+    return ctx[key]
+
+
 def totalvi(ctx, train_idx, test_idx, n_hvg=TOTALVI_HVG, epochs=TOTALVI_EPOCHS,
-            batch_size=TOTALVI_BATCH, seed: int = 0, max_train: int | None = None):
-    """totalVI (scvi-tools), joint single-model protocol. Native scale: log1p CP10K.
+            batch_size=TOTALVI_BATCH, lr=TOTALVI_LR, seed: int = 0):
+    """totalVI (scvi-tools), joint single-model protocol. Output: denoised protein counts.
 
     totalVI is a joint VAE over RNA and protein; it has no train/test API, so a cell is held out
     by *relabelling it into a separate batch whose protein counts are all zero*. totalVI treats
     an all-zero-protein batch as "protein not measured" and imputes it, which is exactly the
     held-out prediction. Denoised protein is then read with `transform_batch` pointed at a real
-    training batch.
+    training batch (the most common donor among the training cells).
 
     `transform_batch` is not optional: without it the imputation is drawn for the HELDOUT batch,
     whose protein foreground the model never saw, and per-protein r collapses (0.12 vs 0.44 in
     this project's own check).
+
+    Settings follow the original benchmark run:
+      * RNA: raw counts of 4000 seurat_v3 HVGs chosen once per dataset (batch = donor);
+      * protein: the full raw ADT panel; the eval proteins are read out afterwards;
+      * PBMC: the model sees a 40,000-cell subsample of the training cells plus the scored
+        cells (seed 1000 + split-group index); BM and Monocyte: every cell, with all cells
+        outside the training set masked;
+      * 200 epochs, batch 512, lr 4e-3; the empirical protein-background prior only on BM (on
+        the larger PBMC and Monocyte panels it diverges to NaN in the first epoch).
+    Scored as log1p(prediction) against log1p(raw ADT) of the eval panel (`log1p_raw`).
     """
     import anndata as ad
-    import numpy as np
-    import scanpy as sc
-    import scipy.sparse as sp
     import scvi
     import torch
 
     scvi.settings.seed = seed
     torch.set_float32_matmul_precision("high")
 
-    counts = ctx["counts"]
-    Yraw = ctx["Y_raw"]
-    n = counts.shape[0]
+    n = ctx["n_cells"]
+    donor = np.asarray(ctx["donor"]).astype(object)
+    hv = _totalvi_hvg(ctx, n_hvg)
     tr = np.asarray(train_idx)
     te = np.asarray(test_idx)
-    if max_train is not None and len(tr) > max_train:
-        tr = np.sort(np.random.default_rng(seed).choice(tr, max_train, replace=False))
+    gi = int(ctx.get("_group_index", 0))
 
-    keep = np.sort(np.concatenate([tr, te]))
-    pos = {c: i for i, c in enumerate(keep)}
-    a = ad.AnnData(X=counts[keep].copy())
-    a.var_names = ctx["genes"]
-    a.obs_names = ctx["cells"][keep]
-    batch = ctx["donor"][keep].astype(object).copy()
-    hidden = np.zeros(len(keep), bool)
-    hidden[[pos[c] for c in te]] = True
-    batch[hidden] = "HELDOUT"
+    if ctx["dataset"] == "GSE164378_PBMC" and len(tr) > TOTALVI_PBMC_SUB:
+        sub = np.random.default_rng(1000 + gi).choice(tr, TOTALVI_PBMC_SUB, replace=False)
+        include = np.union1d(sub, te)                    # sorted unique
+        masked = np.isin(include, te)
+        tb_pool = donor[sub]
+    else:
+        include = np.arange(n)
+        masked = ~np.isin(include, tr)                   # every non-training cell, scored or not
+        tb_pool = donor[tr]
+
+    a = ad.AnnData(X=ctx["counts"][include][:, hv].astype(np.float32))
+    a.var_names = ctx["genes"][hv]
+    a.obs_names = ctx["cells"][include]
+    batch = donor[include].copy()
+    batch[masked] = "HELDOUT"
     a.obs["batch"] = batch.astype(str)
+    prot = ctx["Y_raw_full"][include].copy()
+    prot[masked] = 0.0                                  # the mask: no protein for held-out cells
+    import pandas as pd
+    a.obsm["protein_expression"] = pd.DataFrame(prot, index=a.obs_names,
+                                                columns=list(ctx["proteins_full"]))
 
-    prot = Yraw[keep].copy()
-    prot[hidden] = 0.0                                  # the mask: no protein for held-out cells
-    a.obsm["protein_expression"] = prot
-
-    sc.pp.highly_variable_genes(a, n_top_genes=min(n_hvg, a.n_vars), flavor="seurat_v3",
-                                batch_key="batch", subset=True)
     scvi.model.TOTALVI.setup_anndata(a, batch_key="batch",
                                      protein_expression_obsm_key="protein_expression")
-    model = scvi.model.TOTALVI(a)
-    model.train(max_epochs=epochs, batch_size=batch_size)
+    model = scvi.model.TOTALVI(a, empirical_protein_background_prior=(ctx["dataset"] == "GSE245108_BM"))
+    model.train(max_epochs=epochs, batch_size=batch_size, plan_kwargs={"lr": lr})
 
-    ref_batch = str(ctx["donor"][tr[0]])                # a real training batch, never "HELDOUT"
-    idx_te = np.array([pos[c] for c in te])
+    ref_batch = str(pd.Series(tb_pool).value_counts().index[0])
+    pos = np.searchsorted(include, te)
     _, prot_denoised = model.get_normalized_expression(
-        indices=idx_te, transform_batch=ref_batch, return_numpy=True)
-    return np.asarray(prot_denoised, np.float32)
+        indices=pos, transform_batch=ref_batch, return_numpy=True)
+    full = list(ctx["proteins_full"])
+    cols = [full.index(p) for p in ctx["proteins"]]
+    return np.asarray(prot_denoised, np.float32)[:, cols]
 
 
-totalvi.NATIVE = "log1p"
+totalvi.NATIVE = "log1p_raw"
 totalvi.ENV = "implement"
 
 

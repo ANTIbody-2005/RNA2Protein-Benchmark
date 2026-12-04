@@ -15,11 +15,11 @@ The eleven models of the headline figure, in the order they appear there:
     Baselines               cognate RNA, PCA_Ridge, PCA_MLP
     Domain-specific models  Seurat, scLinear, totalVI, sciPENN, cTP-net
     Tabular foundation      TabICL, TabPFN_v3
-    Theoretical limit       Cheating
+    Oracle reference        Cheating
 
 `NATIVE` matters. Each model is scored on the scale it was trained to produce - CLR for most,
-log1p CP10K for totalVI and sciPENN. Converting a model's output into another scale to make a
-single table would score it against a target it never optimised.
+log1p CP10K for sciPENN, log1p of raw ADT counts for totalVI. Converting a model's output into
+another scale to make a single table would score it against a target it never optimised.
 """
 from __future__ import annotations
 
@@ -35,7 +35,7 @@ class ModelSpec:
     display: str         # the label used in the figures
     fn: Callable
     group: str           # baseline / domain-specific / tabular foundation / oracle
-    native: str          # scale of the output: clr, log1p, lognorm_rna
+    native: str          # scale of the output: clr, log1p, log1p_raw, lognorm_rna
     env: str             # conda environment it must run in
     needs: tuple = field(default_factory=lambda: ("hvg", "pca"))
     note: str = ""
@@ -52,13 +52,13 @@ REGISTRY = {m.name: m for m in [
               "implement", ("hvg",),
               "one 256-unit GELU layer on the same PCs; the non-linear reference"),
     ModelSpec("Seurat", "Seurat", r_bridge.seurat, "domain-specific", "clr",
-              "spider_gpu", ("counts",),
+              "spider_gpu", ("counts", "hvg"),
               "anchor transfer: copies CLR protein from the training cells a query cell matches"),
     ModelSpec("scLinear", "scLinear", r_bridge.sclinear, "domain-specific", "clr",
-              "spider_gpu", ("counts",),
+              "spider_gpu", ("counts", "hvg"),
               "regularised linear map from RNA PCA to CLR protein, with its own preprocessing"),
-    ModelSpec("totalVI", "totalVI", deep.totalvi, "domain-specific", "log1p",
-              "implement", ("counts", "raw_adt"),
+    ModelSpec("totalVI", "totalVI", deep.totalvi, "domain-specific", "log1p_raw",
+              "implement", ("counts", "raw_adt", "scipenn"),
               "joint RNA+protein VAE; held-out cells enter as a protein-free batch and are imputed"),
     ModelSpec("sciPENN", "sciPENN", deep.scipenn, "domain-specific", "log1p",
               "implement + upstream source", ("counts", "raw_adt", "scipenn"),

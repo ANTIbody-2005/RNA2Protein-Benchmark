@@ -7,12 +7,12 @@ Full unseen-cells benchmark: every model x every scenario x every dataset.
     python run_benchmark.py --models Seurat scLinear      # needs `spider_gpu` on PATH via RSCRIPT
     conda activate tfm && python run_benchmark.py --models TabICL TabPFN_v3
 
-The published tables in `results/` were produced by the original per-model research scripts,
-which this runner consolidates (same splits, model settings and scoring). A full sweep has not
-been repeated through this runner; sciPENN was cross-checked group by group (verify_scipenn.py).
-A full sweep is on the order of days of GPU time (the totalVI PBMC donor x cell-type sweep alone
-was ~4.5 h after subsampling, ~18 h without). Use `smoke_test.py` to check the plumbing, then run
-one (model, scenario, dataset) at a time.
+Every number in `results/per_protein_all_scenarios.csv` with source `rerun` was produced by this
+runner (cTP-net and sciPENN on PBMC / BM are the original runs' saved predictions, re-scored; see
+the README). The five slowest models - Seurat, scLinear, totalVI, TabICL, TabPFN_v3 - over three
+datasets x four scenarios took about 16 h on one RTX 4500 Ada (24 GB) with Seurat/scLinear on the
+CPU alongside; the single longest unit is totalVI on the PBMC donor x cell-type holdout (~2.6 h).
+Use `smoke_test.py` to check the plumbing, then run one (model, scenario, dataset) at a time.
 
 Out-of-fold assembly: for each split group the model is fitted on `~hide` and predicts on
 `score`; the predictions are written into a per-cell matrix, so every cell is predicted exactly
@@ -49,7 +49,18 @@ def native_target(ctx, native: str):
         Z = np.log1p(cp)
         mu, sd = np.nanmean(Z, 0), np.nanstd(Z, 0)
         return ((Z - mu) / np.where(sd > 0, sd, 1)).astype(np.float32)
+    if native == "log1p_raw":                          # totalVI: log1p of raw ADT counts
+        return np.log1p(np.maximum(ctx["Y_raw"].astype(np.float64), 0)).astype(np.float32)
     raise ValueError(f"unknown native scale {native!r}")
+
+
+def native_prediction(oof, native: str):
+    """The prediction on the same scale as `native_target`."""
+    if native == "log1p":
+        return zscore_cols(oof)
+    if native == "log1p_raw":                          # denoised counts -> log1p
+        return np.log1p(np.clip(oof, 0, None)).astype(np.float32)
+    return oof
 
 
 def zscore_cols(M):
@@ -68,6 +79,7 @@ def run_one(ctx, model_name: str, scenario: str, out_dir: str, save_preds=False,
     for gi, (gid, hide, score) in enumerate(groups):
         train_idx = np.where(~hide)[0]
         test_idx = np.where(score)[0]
+        ctx["_group_index"] = gi                       # lets a model seed per group (totalVI)
         try:
             pred = spec.fn(ctx, train_idx, test_idx)
         except Exception as exc:                       # one bad block must not lose the sweep
@@ -80,7 +92,7 @@ def run_one(ctx, model_name: str, scenario: str, out_dir: str, save_preds=False,
             log(f"    group {gi + 1}/{len(groups)} ({gid})  {time.time() - t0:.0f}s")
 
     target = native_target(ctx, spec.native)
-    pred = zscore_cols(oof) if spec.native == "log1p" else oof
+    pred = native_prediction(oof, spec.native)
     truth = zscore_cols(target) if spec.native == "log1p" else target
     df = score_per_protein(pred, truth, ctx["proteins"], ctx["dataset"], model_name,
                            strata=strata_of(ctx))

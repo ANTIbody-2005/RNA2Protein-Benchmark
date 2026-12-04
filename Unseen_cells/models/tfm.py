@@ -8,13 +8,15 @@ no gradient step. They take one scalar target at a time and cap the context leng
 which fits a 161k-cell x 205-protein problem, so the benchmark wraps them:
 
     RNA HVG  -> StandardScaler -> PCA(64)                    the input table
-    ADT CLR  -> PCA(64)                                      the output table
-    one regressor per output component, context capped at 10,000 training cells
+    ADT CLR  -> PCA(32)                                      the output table
+    one regressor per output component, all sharing one context of 5,000 training cells
     inverse_transform back to the 205 proteins
 
-Compressing the output to 64 components is what makes this affordable: 64 fits instead of 205,
+Compressing the output to 32 components is what makes this affordable: 32 fits instead of 205,
 and the components are ordered so the ones that matter get fitted first. It also regularises -
-the reconstruction cannot represent protein-specific noise.
+the reconstruction cannot represent protein-specific noise. These are the settings behind the
+published numbers; a later grid search on PBMC found ADT PCA 64 with a 10,000-cell context
+somewhat better (donor x cell-type median r 0.24 vs 0.21) at about twice the cost.
 
 Environments (they cannot share one, the two TabPFN generations are incompatible):
     TabICL, TabPFN_v3   ->  `tfm`      (tabicl 2.1.1, tabpfn 8.1.0)
@@ -29,9 +31,10 @@ from sklearn.decomposition import PCA
 from sklearn.preprocessing import StandardScaler
 
 RNA_DIM = 64
-ADT_DIM = 64
-CONTEXT_CAP = 10_000        # training rows shown to the model; more does not fit in context
+ADT_DIM = 32
+CONTEXT_CAP = 5_000         # training rows shown to the model, one draw per split group
 PRED_BATCH = 20_000
+TABPFN_N_ESTIMATORS = 4
 SEED = 0
 TABPFN_V3_CKPT = os.path.expanduser("~/.cache/tabpfn/tabpfn-v3-regressor-v3_default.ckpt")
 
@@ -40,6 +43,7 @@ def _make_regressor(kind: str, device: str = "cuda"):
     if kind == "TabPFN_v3":
         from tabpfn import TabPFNRegressor
         return TabPFNRegressor(device=device, model_path=TABPFN_V3_CKPT,
+                               n_estimators=TABPFN_N_ESTIMATORS,
                                random_state=SEED, ignore_pretraining_limits=True)
     if kind == "TabPFN_v2":
         from tabpfn import TabPFNRegressor            # the `tfm_pfn` environment
@@ -50,12 +54,8 @@ def _make_regressor(kind: str, device: str = "cuda"):
     raise ValueError(f"unknown tabular foundation model {kind!r}")
 
 
-def _fit_predict_scalar(kind, Xtr, ytr, Xte, device="cuda", rng=None):
-    """One target column. Subsamples the context and batches the prediction."""
-    rng = rng or np.random.default_rng(SEED)
-    if len(Xtr) > CONTEXT_CAP:
-        sel = rng.choice(len(Xtr), CONTEXT_CAP, replace=False)
-        Xtr, ytr = Xtr[sel], ytr[sel]
+def _fit_predict_scalar(kind, Xtr, ytr, Xte, device="cuda"):
+    """One target column, on an already-subsampled context. Batches the prediction."""
     reg = _make_regressor(kind, device)
     reg.fit(Xtr, ytr)
     out = np.concatenate([reg.predict(Xte[i:i + PRED_BATCH])
@@ -78,9 +78,13 @@ def tabular_foundation(ctx, train_idx, test_idx, kind: str = "TabICL",
     adt_pca = PCA(min(adt_dim, Y.shape[1], len(train_idx) - 1), random_state=seed)
     Ctr = adt_pca.fit_transform(Y[train_idx]).astype(np.float32)
 
+    # one context for the whole group, shared by every output component
+    if len(Ftr) > CONTEXT_CAP:
+        sel = rng.choice(len(Ftr), CONTEXT_CAP, replace=False)
+        Ftr, Ctr = Ftr[sel], Ctr[sel]
     Cte = np.zeros((len(test_idx), Ctr.shape[1]), np.float32)
     for c in range(Ctr.shape[1]):
-        Cte[:, c] = _fit_predict_scalar(kind, Ftr, Ctr[:, c], Fte, device=device, rng=rng)
+        Cte[:, c] = _fit_predict_scalar(kind, Ftr, Ctr[:, c], Fte, device=device)
     return adt_pca.inverse_transform(Cte).astype(np.float32)
 
 

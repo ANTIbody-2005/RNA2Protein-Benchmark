@@ -23,10 +23,14 @@ DEFAULT_RSCRIPT = os.path.expanduser("~/anaconda3/envs/spider_gpu/bin/Rscript")
 
 
 def _export(ctx, train_idx, test_idx, wd):
-    counts = ctx["counts"]                                   # cells x genes
+    # Raw counts of the dataset's 2000 HVGs only, as in the original benchmark: Seurat's own
+    # FindVariableFeatures(2000) then keeps exactly these genes, and scLinear normalises them.
+    hv = ctx["hvg_mask"]
+    counts = ctx["counts"][:, hv]                            # cells x HVG
+    genes = ctx["genes"][hv]
     mmwrite(os.path.join(wd, "rna.mtx"), counts.T.tocoo())   # R wants genes x cells
     mmwrite(os.path.join(wd, "adt_clr.mtx"), sp.coo_matrix(ctx["Y_clr"].T))
-    for name, vals in (("genes", ctx["genes"]), ("cells", ctx["cells"]),
+    for name, vals in (("genes", genes), ("cells", ctx["cells"]),
                        ("adt_names", ctx["proteins"]), ("major", ctx["major"])):
         with open(os.path.join(wd, f"{name}.txt"), "w") as fh:
             fh.write("\n".join(map(str, vals)) + "\n")
@@ -51,6 +55,11 @@ def run_r_model(ctx, train_idx, test_idx, model: str, rscript: str | None = None
         # python and dies on a NumPy ABI mismatch.
         env.setdefault("RETICULATE_PYTHON",
                        os.path.join(os.path.dirname(os.path.dirname(rscript)), "bin", "python"))
+        if model == "scLinear":                         # scran normalisation, once per dataset
+            from common import CACHE_DIR
+            os.makedirs(CACHE_DIR, exist_ok=True)
+            env["SCLINEAR_NORM_CACHE"] = os.path.join(
+                CACHE_DIR, f"sclinear_scran_{ctx['dataset']}_{ctx['n_cells']}.rds")
         proc = subprocess.run([rscript, R_SCRIPT, model, tmp],
                               capture_output=True, text=True, env=env)
         if proc.returncode != 0:

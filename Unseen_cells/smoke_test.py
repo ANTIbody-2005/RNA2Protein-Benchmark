@@ -27,7 +27,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from common import load_dataset, score_per_protein  # noqa: E402
 from models import REGISTRY, needs_for              # noqa: E402
-from run_benchmark import native_target, zscore_cols  # noqa: E402
+from run_benchmark import native_prediction, native_target  # noqa: E402
 
 DEFAULT = ["RNA", "PCA_Ridge", "PCA_MLP", "cTPnet", "cheating"]
 
@@ -62,8 +62,7 @@ def main():
             assert pred.shape == (len(test_idx), ctx["n_proteins"]), \
                 f"shape {pred.shape}, expected {(len(test_idx), ctx['n_proteins'])}"
             truth = native_target(ctx, spec.native)[test_idx]
-            if spec.native == "log1p":
-                pred, truth = zscore_cols(pred), zscore_cols(truth)
+            pred = native_prediction(pred, spec.native)   # same transform as run_benchmark.py
             df = score_per_protein(pred, truth, ctx["proteins"], ctx["dataset"], name)
             med = float(np.nanmedian(df.pearson))
             med_rmse = float(np.nanmedian(df.rmse))

@@ -5,7 +5,7 @@
 #   Rscript r_models.R <model> <workdir>
 #       model    Seurat | scLinear
 #       workdir  a directory written by models/r_bridge.py, containing
-#                  rna.mtx        genes x cells raw counts, ALL cells
+#                  rna.mtx        HVG x cells raw counts (the dataset's 2000 HVGs), ALL cells
 #                  adt_clr.npy -> adt_clr.mtx  proteins x cells observed CLR (train columns used)
 #                  genes.txt, cells.txt, adt_names.txt
 #                  train_idx.txt, test_idx.txt   1-based row indices into cells.txt
@@ -18,7 +18,9 @@
 #   an unseen cell resembles.
 # scLinear: a regularised linear map from RNA PCA to CLR protein, fitted on the training cells.
 #   The interesting comparison against PCA_Ridge: same family, but scLinear brings its own
-#   preprocessing and feature selection.
+#   preprocessing and feature selection. RNA is normalised once per dataset with scLinear's own
+#   scran normalisation over all cells (unsupervised; no protein involved), cached in
+#   $SCLINEAR_NORM_CACHE, and the predictor is fitted directly on the scored CLR target.
 
 suppressMessages({library(Matrix)})
 args <- commandArgs(trailingOnly = TRUE)
@@ -77,19 +79,33 @@ if (model == "Seurat") {
   }
   suppressMessages({library(Seurat); library(scLinear)})
   message(sprintf("  reticulate python: %s", Sys.getenv("RETICULATE_PYTHON")))
-  obj <- CreateSeuratObject(counts = rna[, tr])
-  obj[["ADT"]] <- CreateAssayObject(counts = expm1(adt[, tr]))     # scLinear expects a counts-like assay
-  obj <- NormalizeData(obj, verbose = FALSE)
+  # Normalise once per dataset (all cells). Normalising train and test blocks separately, as
+  # scLinear does by default, changes the scale between them and fails on small blocks.
+  cache <- Sys.getenv("SCLINEAR_NORM_CACHE")
+  gn <- NULL
+  if (nzchar(cache) && file.exists(cache)) {
+    gn <- readRDS(cache)
+    if (!identical(colnames(gn), cells) || !identical(rownames(gn), genes)) gn <- NULL
+  }
+  if (is.null(gn)) {
+    gn <- gexp_normalize(rna)
+    dimnames(gn) <- list(genes, cells)
+    if (nzchar(cache)) {                               # write-then-rename: never a partial cache
+      saveRDS(gn, paste0(cache, ".tmp")); file.rename(paste0(cache, ".tmp"), cache)
+    }
+    message("  scran-normalised all cells")
+  }
   pip <- create_adt_predictor()
-  pip <- fit_predictor(pipe = pip, gexp_train = obj[["RNA"]], adt_train = obj[["ADT"]],
-                       normalize_gex = TRUE, normalize_adt = TRUE)
-  q <- CreateSeuratObject(counts = rna[, te])
-  q <- NormalizeData(q, verbose = FALSE)
-  out <- adt_predict(pipe = pip, gexp = q[["RNA"]], normalize = TRUE)
+  # The target is the scored CLR itself; normalize_adt = FALSE so it is not CLR-transformed twice.
+  pip <- fit_predictor(pipe = pip, gexp_train = gn[, tr], adt_train = adt[, tr],
+                       normalize_gex = FALSE, normalize_adt = FALSE)
+  out <- adt_predict(pipe = pip, gexp = gn[, te], normalize = FALSE)
   # adt_predict returns a Seurat Assay (v4) rather than a plain matrix; as.matrix() cannot coerce
   # an S4 Assay, so pull the data slot out first.
   pred <- if (inherits(out, "Assay")) as.matrix(GetAssayData(out, slot = "data")) else as.matrix(out)
-  pred <- pred[match(anames, rownames(pred)), , drop = FALSE]
+  # The Assay rewrites "_" in feature names as "-": match on the rewritten form, or every protein
+  # with an underscore in its name comes back missing.
+  pred <- pred[match(gsub("_", "-", anames), gsub("_", "-", rownames(pred))), , drop = FALSE]
 
 } else {
   stop(sprintf("unknown model %s", model))

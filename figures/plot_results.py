@@ -112,7 +112,7 @@ def unseen_cells():
                 ax.set_title(ds)
         fig.colorbar(im, ax=list(axes[r]), fraction=0.02, label="median per-protein r")
     fig.text(0.02, -0.035, "bold = best method or statistically tied with it (paired bootstrap, 95 %); "
-             "blank = not run, or no saved predictions to compute it from", fontsize=8, color="grey")
+             "blank = not run", fontsize=8, color="grey")
     fig.savefig(os.path.join(OUT, "unseen_cells_median.png"), dpi=130, bbox_inches="tight")
     plt.close(fig)
 
